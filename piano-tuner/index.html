@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piano Tuner</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Piano Tuner">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one phone-width column. Note and meter on top, the 88-key strip under it as the map of the whole piano. */
+:root{
+  --bg:#eceff0; --surface:#fafbfb; --ink:#18222a; --muted:#5d6b74; --line:#d0d7db;
+  --accent:#1d5c73; --accent-ink:#ffffff;
+  --good:#23804a; --warn:#a96a08; --bad:#b5392b;
+  --ivory:#f5f2e9; --ebony:#1d1f21; --keyline:#b9b4a6;
+  --display:"Bricolage Grotesque","Avenir Next","Segoe UI",sans-serif;
+  --body:"IBM Plex Sans","Segoe UI",system-ui,sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#10171b; --surface:#19232a; --ink:#e6ecef; --muted:#93a2ab; --line:#2b3941;
+    --accent:#74c3dc; --accent-ink:#08222c;
+    --good:#5fd08c; --warn:#e7b24f; --bad:#f08273;
+    --ivory:#e9e5d8; --ebony:#0c0d0e; --keyline:#8d897c;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#10171b; --surface:#19232a; --ink:#e6ecef; --muted:#93a2ab; --line:#2b3941;
+  --accent:#74c3dc; --accent-ink:#08222c;
+  --good:#5fd08c; --warn:#e7b24f; --bad:#f08273;
+  --ivory:#e9e5d8; --ebony:#0c0d0e; --keyline:#8d897c;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.45;-webkit-text-size-adjust:100%}
+main{max-width:560px;margin:0 auto;padding:16px 16px 40px;display:flex;flex-direction:column;gap:14px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-family:var(--display);font-weight:700;font-size:22px;margin:0;letter-spacing:-.01em}
+h2{font-family:var(--display);font-weight:700;font-size:18px;margin:0;text-wrap:balance}
+.tabs{display:flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;background:var(--surface)}
+.tabs a{padding:7px 16px;font-weight:600;font-size:14px;color:var(--muted);text-decoration:none}
+.tabs a[aria-current="page"]{background:var(--accent);color:var(--accent-ink)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:14px}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:11px 14px;font-weight:600;font-size:15px;min-height:46px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.live{background:var(--bad);border-color:var(--bad);color:#fff}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.small{min-height:36px;padding:6px 12px;font-size:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.row>.btn{flex:1 1 140px}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+/* note header */
+.notebar{display:flex;align-items:center;gap:10px}
+.notebar .step{flex:0 0 46px;padding:0;font-size:22px}
+.notename{flex:1;text-align:center;min-width:0}
+.notename .big{font-family:var(--display);font-weight:700;font-size:56px;line-height:1;letter-spacing:-.02em}
+.notename .big sub{font-size:.5em;vertical-align:baseline;margin-left:2px;color:var(--muted)}
+.notename .meta{margin-top:6px}
+
+/* meter */
+.meter{position:relative;height:74px;margin:0 6px}
+.track{position:absolute;left:0;right:0;top:26px;height:22px;border-radius:6px;background:var(--bg);border:1px solid var(--line)}
+.zone{position:absolute;top:0;bottom:0;background:var(--good);opacity:.28}
+.tick{position:absolute;top:22px;width:1px;height:30px;background:var(--line)}
+.tick.mid{background:var(--muted)}
+.ticklabel{position:absolute;top:56px;transform:translateX(-50%);font-family:var(--mono);font-size:11px;color:var(--muted)}
+.endlabel{position:absolute;top:0;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.needle{position:absolute;top:16px;width:4px;height:42px;margin-left:-2px;border-radius:2px;background:var(--ink);left:50%;transition:left .12s linear,opacity .2s}
+.needle.idle{opacity:.18}
+.needle.held{opacity:.5}
+.needle.good{background:var(--good)} .needle.warn{background:var(--warn)} .needle.bad{background:var(--bad)}
+@media (prefers-reduced-motion: reduce){.needle{transition:none}}
+.readout{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.cents{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:34px;font-weight:500;line-height:1}
+.pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:13px;font-weight:600;border:1px solid var(--line);color:var(--muted)}
+.pill.good{border-color:var(--good);color:var(--good)} .pill.warn{border-color:var(--warn);color:var(--warn)} .pill.bad{border-color:var(--bad);color:var(--bad)}
+.advice{min-height:1.45em}
+.level{height:4px;border-radius:2px;background:var(--bg);overflow:hidden}
+.level i{display:block;height:100%;width:0;background:var(--accent)}
+.notice{border:1px solid var(--warn);border-radius:10px;padding:10px 12px;font-size:14px}
+
+/* keyboard */
+.kbwrap{overflow-x:auto;border-radius:10px;border:1px solid var(--line);background:var(--ebony);-webkit-overflow-scrolling:touch}
+.kb{position:relative;height:128px}
+.key{position:absolute;top:0;border:0;padding:0;margin:0}
+.key.w{height:128px;background:var(--ivory);border-right:1px solid var(--keyline);border-radius:0 0 4px 4px;color:#3a3a36}
+.key.b{height:78px;background:var(--ebony);border-radius:0 0 3px 3px;z-index:2;border:1px solid #000}
+.key .lab{position:absolute;left:0;right:0;bottom:16px;text-align:center;font-family:var(--mono);font-size:10px;pointer-events:none}
+.key .dot{position:absolute;left:50%;bottom:5px;width:8px;height:8px;margin-left:-4px;border-radius:50%;pointer-events:none}
+.key.b .dot{bottom:6px}
+.key .dot.good{background:#23804a} .key .dot.warn{background:#d4930f} .key .dot.bad{background:#c8402f}
+.key.b .dot.good{background:#5fd08c} .key.b .dot.warn{background:#e7b24f} .key.b .dot.bad{background:#f08273}
+.key.sel.w{background:#9fd3e4}
+.key.sel.b{background:#2f8fae}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.legend span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--c)}
+
+/* settings */
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.field{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.field input,.field select{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:9px 10px;font-size:15px;color:var(--ink);min-height:42px;width:100%}
+details summary{cursor:pointer;font-weight:600}
+details[open] summary{margin-bottom:12px}
+
+/* history */
+.sess{display:flex;flex-direction:column;gap:10px}
+.sesshead{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stat{background:var(--bg);border-radius:8px;padding:8px 10px}
+.stat b{display:block;font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:18px;font-weight:500}
+.stat span{font-size:12px;color:var(--muted)}
+.chart{overflow-x:auto}
+.chart svg{display:block;width:100%;min-width:480px;height:auto}
+.tag{font-size:12px;font-weight:600;color:var(--accent);border:1px solid var(--accent);border-radius:999px;padding:1px 8px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Piano Tuner</h1>
+    <nav class="tabs" aria-label="Views">
+      <a href="#tune" id="tab-tune">Tune</a>
+      <a href="#history" id="tab-history">History</a>
+    </nav>
+  </header>
+
+  <section id="view-tune" style="display:contents">
+    <div class="card">
+      <div class="notebar">
+        <button class="btn step" id="prev" aria-label="Previous key">&#8249;</button>
+        <div class="notename">
+          <div class="big" id="noteName">A<sub>4</sub></div>
+          <div class="meta small muted mono" id="noteMeta">Key 49 of 88 · target 440.00 Hz</div>
+        </div>
+        <button class="btn step" id="next" aria-label="Next key">&#8250;</button>
+      </div>
+
+      <div class="meter" id="meter" aria-hidden="true">
+        <span class="endlabel" style="left:0">Flat</span>
+        <span class="endlabel" style="right:0">Sharp</span>
+        <div class="track"><div class="zone" id="zone"></div></div>
+        <div class="needle idle" id="needle"></div>
+      </div>
+
+      <div class="readout">
+        <div class="cents" id="cents" aria-live="off">– –</div>
+        <div><span class="pill" id="pill">No reading yet</span></div>
+      </div>
+      <div class="advice" id="advice">Play the key once and let it ring.</div>
+      <div class="level" title="Microphone level"><i id="level"></i></div>
+
+      <div class="row">
+        <button class="btn primary" id="listen">Listen with microphone</button>
+        <button class="btn" id="pickfile">Analyze a recording</button>
+        <input type="file" id="file" accept="audio/*,video/*" hidden>
+      </div>
+      <div class="notice" id="micnote" hidden></div>
+      <div class="row">
+        <button class="btn" id="save" disabled>Save reading</button>
+        <button class="btn" id="tone">Play target tone</button>
+      </div>
+      <div class="small muted" id="savedline"></div>
+    </div>
+
+    <div class="card">
+      <div class="sesshead">
+        <h2>Your 88 keys</h2>
+        <span class="small muted" id="sessline">No tuning started</span>
+      </div>
+      <div class="kbwrap" id="kbwrap"><div class="kb" id="kb"></div></div>
+      <div class="legend">
+        <span style="--c:var(--good)">In tune</span>
+        <span style="--c:var(--warn)">Within 10 cents</span>
+        <span style="--c:var(--bad)">More than 10 cents off</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <details>
+        <summary>Tuning settings</summary>
+        <div class="fields">
+          <label class="field" for="a4">A4 pitch (Hz)
+            <input id="a4" type="number" min="430" max="450" step="0.5" value="440" inputmode="decimal">
+          </label>
+          <label class="field" for="stretch">Treble stretch
+            <select id="stretch">
+              <option value="0">Off (equal temperament)</option>
+              <option value="1">Typical (up to +25 cents at C8)</option>
+            </select>
+          </label>
+          <label class="field" for="tol">Counts as in tune
+            <select id="tol">
+              <option value="1">Within 1 cent</option>
+              <option value="2" selected>Within 2 cents</option>
+              <option value="3">Within 3 cents</option>
+            </select>
+          </label>
+          <label class="field" for="adv">After saving
+            <select id="adv">
+              <option value="0">Stay on this key</option>
+              <option value="1">Go to the next key</option>
+            </select>
+          </label>
+        </div>
+        <p class="small muted" style="margin:12px 0 0">Keys below C3 are measured on an overtone (the 2nd or 4th partial) because the fundamental is too quiet for most microphones. That gives the bass its natural stretch.</p>
+      </details>
+    </div>
+  </section>
+
+  <section id="view-history" style="display:contents" hidden>
+    <div class="row">
+      <button class="btn primary" id="newsess">Start a new tuning</button>
+    </div>
+    <div id="histlist" style="display:contents"></div>
+    <div class="small muted" id="syncline"></div>
+    <div class="row" id="backuprow">
+      <button class="btn small" id="export">Download a backup</button>
+      <button class="btn small" id="import">Restore from a backup</button>
+      <input type="file" id="importfile" accept="application/json,.json" hidden>
+    </div>
+    <div class="small muted" id="backupmsg"></div>
+  </section>
+</main>
+
+<script>
+/*DSP-START*/
+// Band-pass (RBJ, 0 dB peak) run twice over a buffer. Returns a new Float32Array.
+function bandpass2(x, sr, f0, Q){
+  var w = 2*Math.PI*f0/sr, al = Math.sin(w)/(2*Q), a0 = 1+al;
+  var b0 = al/a0, b2 = -al/a0, a1 = -2*Math.cos(w)/a0, a2 = (1-al)/a0;
+  var y = new Float32Array(x.length), src = x;
+  for (var pass=0; pass<2; pass++){
+    var x1=0,x2=0,y1=0,y2=0;
+    for (var i=0;i<src.length;i++){
+      var xi = src[i], yi = b0*xi + b2*x2 - a1*y1 - a2*y2;
+      x2=x1; x1=xi; y2=y1; y1=yi; y[i]=yi;
+    }
+    src = y;
+  }
+  return y;
+}
+// Normalised autocorrelation (McLeod) at one lag over a window of W samples.
+function nsdf(x, start, W, lag){
+  var ac=0, m=0;
+  for (var j=start, e=start+W; j<e; j++){ var a=x[j], b=x[j+lag]; ac+=a*b; m+=a*a+b*b; }
+  return m>0 ? 2*ac/m : 0;
+}
+function peakNear(x, start, len, center, half){
+  var lo = Math.max(2, Math.ceil(center-half)), hi = Math.floor(center+half);
+  var W = len - hi - 1; if (W < 256 || hi <= lo) return null;
+  var best=-2, bi=-1, vals=[];
+  for (var l=lo; l<=hi; l++){ var v=nsdf(x,start,W,l); vals.push(v); if(v>best){best=v;bi=l;} }
+  var edge = (bi===lo || bi===hi), lag = bi;
+  if (!edge){
+    var y0=vals[bi-lo-1], y1=vals[bi-lo], y2=vals[bi-lo+1], d=y0-2*y1+y2;
+    if (d<0) lag = bi + 0.5*(y0-y2)/d;
+  }
+  return {lag:lag, clarity:best, edge:edge, dir: bi===lo ? 1 : -1};
+}
+// x: band-passed samples. fTarget: the frequency we expect (Hz).
+// Returns {hz, cents, clarity} or {far:+1|-1} or null when there is no clear pitch.
+function detectPitch(x, sr, fTarget, start, len){
+  start = start||0; len = len||(x.length-start);
+  var rms=0; for (var i=start;i<start+len;i++) rms+=x[i]*x[i];
+  rms = Math.sqrt(rms/len);
+  if (rms < 0.0006) return null;
+  var T = sr/fTarget;
+  var p = peakNear(x,start,len,T,Math.max(2.5,0.1*T));
+  if (!p || p.clarity < 0.6) return null;
+  if (p.edge) return {far:p.dir, rms:rms};
+  var est = p.lag, m = 1, maxLag = len/3;
+  while (m*est < 1200 && 2*m*est < maxLag){
+    m *= 2;
+    var q = peakNear(x,start,len,m*est,Math.max(2,0.4*est));
+    if (!q || q.edge) { m/=2; break; }
+    est = q.lag/m; p = q;
+  }
+  if (p.clarity < 0.8) return null;
+  var hz = sr/est;
+  return {hz:hz, cents:1200*Math.log2(hz/fTarget), clarity:p.clarity, rms:rms};
+}
+function median(a){ var s=a.slice().sort(function(p,q){return p-q}); var n=s.length; return n? (n%2? s[(n-1)/2] : (s[n/2-1]+s[n/2])/2) : NaN; }
+// Whole clip (mono samples) -> one reading for the note that rings in it.
+function analyzeClip(samples, sr, fTarget){
+  var x = bandpass2(samples, sr, fTarget, 6);
+  var hop = Math.round(sr*0.05), env=[], peak=0, pk=0;
+  for (var s=0; s+hop<=x.length; s+=hop){ var e=0; for (var i=s;i<s+hop;i++) e+=x[i]*x[i]; e=Math.sqrt(e/hop); env.push(e); if(e>peak){peak=e;pk=env.length-1;} }
+  if (peak < 0.0006) return {error:'quiet'};
+  var N = 16384, out=[], far=0;
+  for (var st=(pk+3)*hop; st+N<=x.length && out.length<12; st+=N>>1){
+    if (env[Math.floor(st/hop)] < peak*0.05) break;
+    var r = detectPitch(x, sr, fTarget, st, N);
+    if (r && r.far) far += r.far; else if (r) out.push(r);
+  }
+  if (!out.length) return far ? {far: far>0?1:-1} : {error: x.length < (pk+3)*hop+N ? 'short' : 'unclear'};
+  var c = median(out.map(function(r){return r.cents}));
+  return {cents:c, hz:fTarget*Math.pow(2,c/1200), frames:out.length};
+}
+/*DSP-END*/
+
+// ---------- notes ----------
+var NAMES=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+var ALT={1:'D♭',3:'E♭',6:'G♭',8:'A♭',10:'B♭'};
+function midi(k){return k+20}
+function noteLabel(k){var m=midi(k);return NAMES[m%12]+(Math.floor(m/12)-1)}
+function isWhite(k){return [0,2,4,5,7,9,11].indexOf(midi(k)%12)>=0}
+function stretchCents(k){ if(!S.stretch||k<=52) return 0; var u=(k-52)/36; return 25*u*u; }
+function targetHz(k){ return S.a4*Math.pow(2,(k-49)/12)*Math.pow(2,stretchCents(k)/1200); }
+function partial(k){ var f=440*Math.pow(2,(k-49)/12); return f<63.5?4 : f<127?2 : 1; }
+
+// ---------- state ----------
+var S={key:49,a4:440,stretch:0,tol:2,adv:0};
+var sessions=[], activeId=null, db=null, syncState='local';
+var reading=null;      // {cents,hz,held}
+var recent=[];
+var LS='pianoTuner.v1';
+function $(id){return document.getElementById(id)}
+function active(){ for(var i=0;i<sessions.length;i++) if(sessions[i].id===activeId) return sessions[i]; return null; }
+
+function loadLocal(){
+  try{ var o=JSON.parse(localStorage.getItem(LS)||'null'); if(o){ sessions=o.sessions||[]; if(o.S) for(var k in o.S) S[k]=o.S[k]; } }catch(e){}
+}
+function saveLocal(){ try{ localStorage.setItem(LS,JSON.stringify({sessions:sessions,S:S})); }catch(e){} }
+function pickActive(){
+  sessions.sort(function(a,b){return a.startedAt<b.startedAt?1:-1});
+  if(active()) return;
+  var s=sessions[0];
+  activeId = (s && Date.now()-Date.parse(s.updatedAt) < 12*3600*1000) ? s.id : null;
+}
+function body(s){ return {name:s.name,startedAt:s.startedAt,updatedAt:s.updatedAt,a4:s.a4,stretch:s.stretch,keys:s.keys}; }
+
+var pending={}, writing={};
+function push(id){ if(!db) return; pending[id]=true; if(!writing[id]) runPush(id); }
+async function runPush(id){
+  writing[id]=true;
+  while(pending[id]){
+    pending[id]=false;
+    var s=null; for(var i=0;i<sessions.length;i++) if(sessions[i].id===id) s=sessions[i];
+    try{
+      if(s){ await db.doc('tunings/'+id).set(JSON.parse(JSON.stringify(body(s)))); s.synced=true; }
+      else await db.doc('tunings/'+id).delete();
+      syncState='cloud';
+    }catch(e){ syncState='error'; break; }
+  }
+  writing[id]=false; saveLocal(); renderSync();
+}
+function timeout(p,ms){ return Promise.race([p,new Promise(function(_,rej){setTimeout(function(){rej(new Error('timeout'))},ms)})]); }
+async function initDb(){
+  try{
+    if(!(window.claude && typeof window.claude.use==='function')) return;
+    var d=await window.claude.use('db'); if(!d) return;
+    var snap=await timeout(d.collection('tunings').get(),10000);
+    db=d; syncState='cloud';
+    var remote={}; snap.docs.forEach(function(x){ var o=JSON.parse(JSON.stringify(x.data()||{})); o.id=x.id; o.synced=true; if(!o.keys) o.keys={}; remote[x.id]=o; });
+    var merged=[], seen={};
+    sessions.forEach(function(s){
+      var r=remote[s.id]; seen[s.id]=true;
+      if(r){ if(!s.synced && s.updatedAt>r.updatedAt){ merged.push(s); push(s.id);} else merged.push(r); }
+      else if(!s.synced){ merged.push(s); }
+    });
+    for(var id in remote) if(!seen[id]) merged.push(remote[id]);
+    sessions=merged; pickActive(); saveLocal();
+    sessions.forEach(function(s){ if(!s.synced) push(s.id); });
+    renderAll();
+  }catch(e){ renderSync(); }
+}
+
+// ---------- audio ----------
+var ctx=null, stream=null, nodes=null, timer=null, buf=null, lvlbuf=null;
+function ensureCtx(){ if(!ctx){ var AC=window.AudioContext||window.webkitAudioContext; ctx=new AC(); } if(ctx.state==='suspended') ctx.resume(); return ctx; }
+function measureHz(){ return targetHz(S.key)*partial(S.key); }
+function retune(){ if(nodes){ var f=measureHz(); nodes.bp1.frequency.value=f; nodes.bp2.frequency.value=f; } }
+async function startMic(){
+  $('micnote').hidden=true;
+  try{
+    ensureCtx();
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia) throw new Error('unsupported');
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    await ctx.resume();
+    var src=ctx.createMediaStreamSource(stream), bp1=ctx.createBiquadFilter(), bp2=ctx.createBiquadFilter(), an=ctx.createAnalyser(), lv=ctx.createAnalyser();
+    bp1.type=bp2.type='bandpass'; bp1.Q.value=bp2.Q.value=6;
+    an.fftSize=16384; lv.fftSize=1024;
+    src.connect(bp1); bp1.connect(bp2); bp2.connect(an); src.connect(lv);
+    nodes={src:src,bp1:bp1,bp2:bp2,an:an,lv:lv}; retune();
+    buf=new Float32Array(an.fftSize); lvlbuf=new Float32Array(lv.fftSize);
+    timer=setInterval(tick,110);
+    $('listen').textContent='Stop listening'; $('listen').className='btn live';
+  }catch(e){
+    stopMic();
+    var denied = e && (e.name==='NotAllowedError'||e.name==='SecurityError');
+    $('micnote').textContent = 'The microphone is not available in this view' + (denied?' (permission was refused)':'') +
+      '. Record the key ringing for a few seconds and use “Analyze a recording”, or open this tuner as a file in Chrome or Edge on a computer for live listening.';
+    $('micnote').hidden=false;
+  }
+}
+function stopMic(){
+  if(timer){clearInterval(timer);timer=null}
+  if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}
+  if(nodes){try{nodes.src.disconnect()}catch(e){} nodes=null}
+  $('listen').textContent='Listen with microphone'; $('listen').className='btn primary'; $('level').style.width='0';
+}
+function tick(){
+  if(!nodes) return;
+  nodes.lv.getFloatTimeDomainData(lvlbuf);
+  var e=0; for(var i=0;i<lvlbuf.length;i++) e+=lvlbuf[i]*lvlbuf[i];
+  var dbv=20*Math.log10(Math.sqrt(e/lvlbuf.length)+1e-7);
+  $('level').style.width=Math.max(0,Math.min(100,(dbv+70)*1.6))+'%';
+  nodes.an.getFloatTimeDomainData(buf);
+  var p=partial(S.key), r=detectPitch(buf,ctx.sampleRate,measureHz());
+  var now=Date.now();
+  if(r && r.far){ recent=[]; reading=null; showFar(r.far); return; }
+  if(r){ recent.push({c:r.cents,t:now}); }
+  recent=recent.filter(function(x){return now-x.t<1500}).slice(-9);
+  if(recent.length>=2){
+    var c=median(recent.map(function(x){return x.c}));
+    reading={cents:c,hz:targetHz(S.key)*Math.pow(2,c/1200),held:false};
+  } else if(reading){ reading.held=true; }
+  renderReading();
+}
+async function analyzeFile(file){
+  $('advice').textContent='Analyzing '+file.name+'…';
+  try{
+    ensureCtx();
+    var ab=await file.arrayBuffer();
+    var audio=await new Promise(function(res,rej){ var p=ctx.decodeAudioData(ab,res,rej); if(p&&p.catch) p.catch(rej); });
+    var n=audio.length, mono=new Float32Array(n);
+    for(var ch=0;ch<audio.numberOfChannels;ch++){ var d=audio.getChannelData(ch); for(var i=0;i<n;i++) mono[i]+=d[i]/audio.numberOfChannels; }
+    var r=analyzeClip(mono,audio.sampleRate,measureHz());
+    if(r.far){ reading=null; showFar(r.far); return; }
+    if(r.error){
+      reading=null; renderReading();
+      $('advice').textContent = r.error==='quiet' ? 'That recording has no sound near '+noteLabel(S.key)+'. Check the selected key and record closer to the piano.'
+        : r.error==='short' ? 'The note ends too soon. Let it ring for at least two seconds after you strike it.'
+        : 'No steady pitch found. Record one key on its own with the other strings of that note muted.';
+      return;
+    }
+    reading={cents:r.cents,hz:r.hz,held:false}; renderReading();
+  }catch(e){
+    $('advice').textContent='That file could not be read as audio. Try a voice memo (m4a), a wav, or a short video.';
+  }
+}
+function playTone(){
+  try{
+    ensureCtx();
+    var o=ctx.createOscillator(), g=ctx.createGain(), t=ctx.currentTime;
+    o.type='triangle'; o.frequency.value=targetHz(S.key);
+    g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(0.25,t+0.03); g.gain.exponentialRampToValueAtTime(0.001,t+2.5);
+    o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t+2.6);
+  }catch(e){}
+}
+
+// ---------- rendering ----------
+function cls(c){ var a=Math.abs(c); return a<=S.tol?'good':a<=10?'warn':'bad'; }
+function fmtC(c){ return (c>=0?'+':'−')+Math.abs(c).toFixed(1)+' ¢'; }
+function showFar(dir){
+  $('cents').textContent = dir<0 ? '< −150 ¢' : '> +150 ¢';
+  $('pill').textContent='Far off'; $('pill').className='pill bad';
+  $('needle').className='needle bad'; $('needle').style.left = dir<0?'0%':'100%';
+  $('advice').textContent='More than a semitone and a half '+(dir<0?'flat':'sharp')+'. Check that the selected key is the one you are playing.';
+  $('save').disabled=true;
+}
+function renderReading(){
+  var n=$('needle');
+  if(!reading){ $('cents').textContent='– –'; $('pill').textContent='No reading yet'; $('pill').className='pill'; n.className='needle idle'; n.style.left='50%'; $('advice').textContent='Play the key once and let it ring.'; $('save').disabled=true; return; }
+  var c=reading.cents, k=cls(c);
+  $('cents').textContent=fmtC(c);
+  n.className='needle '+k+(reading.held?' held':''); n.style.left=(Math.max(-50,Math.min(50,c))+50)+'%';
+  $('pill').className='pill '+k;
+  $('pill').textContent = k==='good' ? 'In tune' : (c<0?'Flat':'Sharp');
+  $('advice').textContent = (k==='good' ? 'Within '+S.tol+' cent'+(S.tol>1?'s':'')+' of target.' : c<0 ? 'Flat. Tighten the string to raise the pitch.' : 'Sharp. Loosen the string to lower the pitch.') + ' Measured '+reading.hz.toFixed(2)+' Hz.';
+  $('save').disabled=false;
+}
+function renderNote(){
+  var k=S.key, m=midi(k), nm=NAMES[m%12], oct=Math.floor(m/12)-1;
+  var el=$('noteName'); el.textContent=nm; var sub=document.createElement('sub'); sub.textContent=oct; el.appendChild(sub);
+  var p=partial(k), alt=ALT[m%12];
+  $('noteMeta').textContent='Key '+k+' of 88'+(alt?' · '+alt+oct:'')+' · target '+targetHz(k).toFixed(2)+' Hz'+(p>1?' · reads partial '+p:'');
+  $('prev').disabled=k<=1; $('next').disabled=k>=88;
+  var s=active(), e=s&&s.keys[k];
+  $('savedline').textContent = e ? 'Saved for this key: started at '+fmtC(e.b[0])+', latest '+fmtC(e.l[0])+'.' : '';
+  $('zone').style.left=(50-S.tol)+'%'; $('zone').style.width=(2*S.tol)+'%';
+}
+var KW=30, BW=18;
+function buildKeyboard(){
+  var kb=$('kb'), wi=0; kb.textContent='';
+  for(var k=1;k<=88;k++){
+    var b=document.createElement('button'); b.type='button'; b.dataset.k=k; b.setAttribute('aria-label',noteLabel(k)); b.id='key-'+k;
+    if(isWhite(k)){ b.className='key w'; b.style.left=(wi*KW)+'px'; b.style.width=KW+'px';
+      if(midi(k)%12===0||k===1){ var l=document.createElement('span'); l.className='lab'; l.textContent=noteLabel(k); b.appendChild(l); }
+      wi++; }
+    else { b.className='key b'; b.style.left=(wi*KW-BW/2)+'px'; b.style.width=BW+'px'; }
+    var d=document.createElement('span'); d.className='dot'; b.appendChild(d);
+    kb.appendChild(b);
+  }
+  kb.style.width=(wi*KW)+'px';
+  kb.addEventListener('click',function(ev){ var t=ev.target.closest('.key'); if(t) selectKey(+t.dataset.k,false); });
+}
+function renderKeyboard(){
+  var s=active();
+  for(var k=1;k<=88;k++){
+    var b=$('key-'+k), e=s&&s.keys[k];
+    b.classList.toggle('sel',k===S.key);
+    b.lastChild.className='dot'+(e?' '+cls(e.l[0]):'');
+  }
+  var n=s?Object.keys(s.keys).length:0;
+  $('sessline').textContent = s ? s.name+' · '+n+' of 88 keys saved' : 'No tuning started';
+}
+function centerKey(){
+  var b=$('key-'+S.key), w=$('kbwrap');
+  w.scrollLeft=b.offsetLeft-(w.clientWidth-b.offsetWidth)/2;
+}
+function selectKey(k,scroll){
+  S.key=Math.max(1,Math.min(88,k)); reading=null; recent=[]; retune();
+  renderNote(); renderReading(); renderKeyboard(); if(scroll!==false) centerKey(); saveLocal();
+}
+function stats(s){
+  var ks=Object.keys(s.keys), b=0,l=0,ok=0;
+  ks.forEach(function(k){ b+=Math.abs(s.keys[k].b[0]); l+=Math.abs(s.keys[k].l[0]); if(Math.abs(s.keys[k].l[0])<=S.tol) ok++; });
+  return {n:ks.length, before:ks.length?b/ks.length:0, latest:ks.length?l/ks.length:0, ok:ok};
+}
+function svg(tag,attrs,text){ var e=document.createElementNS('http://www.w3.org/2000/svg',tag); for(var a in attrs) e.setAttribute(a,attrs[a]); if(text!=null) e.textContent=text; return e; }
+function chart(s){
+  var W=560,H=170,L=34,R=8,T=12,B=22, pw=(W-L-R)/88, mid=T+(H-T-B)/2, sc=(H-T-B)/2/50;
+  var g=svg('svg',{viewBox:'0 0 '+W+' '+H,role:'img','aria-label':'Cents off target for each key, at the start and latest'});
+  [-50,-25,0,25,50].forEach(function(v){
+    var y=mid-v*sc;
+    g.appendChild(svg('line',{x1:L,x2:W-R,y1:y,y2:y,stroke:'var(--line)','stroke-width':v===0?1.5:1}));
+    g.appendChild(svg('text',{x:L-6,y:y+4,'text-anchor':'end','font-size':11,fill:'var(--muted)','font-family':'var(--mono)'},(v>0?'+':'')+v));
+  });
+  [[1,'A0'],[16,'C2'],[40,'C4'],[64,'C6'],[88,'C8']].forEach(function(p){
+    g.appendChild(svg('text',{x:L+(p[0]-0.5)*pw,y:H-6,'text-anchor':'middle','font-size':11,fill:'var(--muted)','font-family':'var(--mono)'},p[1]));
+  });
+  for(var k=1;k<=88;k++){
+    var e=s.keys[k]; if(!e) continue;
+    var x=L+(k-1)*pw, cb=Math.max(-50,Math.min(50,e.b[0])), cl=Math.max(-50,Math.min(50,e.l[0]));
+    g.appendChild(svg('rect',{x:x+0.5,width:pw-1,y:Math.min(mid,mid-cb*sc),height:Math.max(1,Math.abs(cb*sc)),fill:'var(--muted)',opacity:.35}));
+    g.appendChild(svg('rect',{x:x+pw*0.25,width:pw*0.5,y:Math.min(mid,mid-cl*sc)-(cl===0?1:0),height:Math.max(2,Math.abs(cl*sc)),fill:'var(--accent)'}));
+  }
+  var d=document.createElement('div'); d.className='chart'; d.appendChild(g); return d;
+}
+function el(tag,c,text){ var e=document.createElement(tag); if(c) e.className=c; if(text!=null) e.textContent=text; return e; }
+function renderHistory(){
+  var box=$('histlist'); box.textContent='';
+  if(!sessions.length){
+    var c=el('div','card'); c.appendChild(el('h2',null,'No tunings saved yet'));
+    c.appendChild(el('div','muted','Measure a key on the Tune tab and press Save reading. Each tuning keeps where every key started and where you left it.'));
+    box.appendChild(c); return;
+  }
+  sessions.forEach(function(s){
+    var st=stats(s), c=el('div','card sess');
+    var h=el('div','sesshead'); var t=el('h2',null,s.name); h.appendChild(t);
+    if(s.id===activeId) h.appendChild(el('span','tag','Current'));
+    c.appendChild(h);
+    c.appendChild(el('div','small muted','A4 = '+s.a4+' Hz · '+(s.stretch?'typical treble stretch':'equal temperament')+' · last saved '+new Date(s.updatedAt).toLocaleString([], {dateStyle:'medium',timeStyle:'short'})));
+    var g=el('div','stats');
+    [[st.n+' / 88','keys saved'],[st.before.toFixed(1)+' ¢','average off at start'],[st.latest.toFixed(1)+' ¢','average off now']].forEach(function(p){ var x=el('div','stat'); x.appendChild(el('b',null,p[0])); x.appendChild(el('span',null,p[1])); g.appendChild(x); });
+    c.appendChild(g);
+    if(st.n){ c.appendChild(chart(s)); c.appendChild(el('div','small muted','Grey bars show each key when first measured. Blue bars show the latest reading. Scale is cents, clipped at ±50.')); }
+    var r=el('div','row');
+    if(s.id!==activeId){ var cont=el('button','btn small','Continue this tuning'); cont.onclick=function(){ activeId=s.id; S.a4=s.a4; S.stretch=s.stretch; syncInputs(); location.hash='#tune'; renderAll(); }; r.appendChild(cont); }
+    var del=el('button','btn small','Delete'); var armed=false;
+    del.onclick=function(){ if(!armed){ armed=true; del.textContent='Tap again to delete'; del.style.borderColor='var(--bad)'; del.style.color='var(--bad)'; setTimeout(function(){armed=false;del.textContent='Delete';del.style.borderColor='';del.style.color='';},4000); return; }
+      sessions=sessions.filter(function(x){return x.id!==s.id}); if(activeId===s.id) activeId=null; saveLocal(); push(s.id); renderAll(); };
+    r.appendChild(del); c.appendChild(r);
+    box.appendChild(c);
+  });
+}
+function renderSync(){
+  $('syncline').textContent = syncState==='cloud' ? 'History is saved with this artifact and follows you across devices.'
+    : syncState==='error' ? 'The last save did not reach the artifact. It is kept on this device and will be retried on the next save.'
+    : 'History is saved in this browser on this device. Download a backup now and then so it cannot be lost.';
+  $('backuprow').hidden = syncState==='cloud';
+}
+function exportBackup(){
+  var data=JSON.stringify({app:'piano-tuner',v:1,exported:new Date().toISOString(),sessions:sessions.map(function(s){var o=body(s);o.id=s.id;return o})},null,1);
+  try{
+    var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));
+    a.download='piano-tuner-backup-'+new Date().toISOString().slice(0,10)+'.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    $('backupmsg').textContent='Backup of '+sessions.length+' tuning'+(sessions.length===1?'':'s')+' downloaded.';
+  }catch(e){ $('backupmsg').textContent='This view cannot download files.'; }
+}
+async function importBackup(file){
+  try{
+    var o=JSON.parse(await file.text()), list=(o&&o.sessions)||[], n=0;
+    list.forEach(function(r){
+      if(!r||typeof r.id!=='string'||!/^[A-Za-z0-9_-]{1,60}$/.test(r.id)||!r.keys||typeof r.keys!=='object') return;
+      var s={id:r.id,name:String(r.name||'Tuning'),startedAt:String(r.startedAt||r.updatedAt||new Date().toISOString()),updatedAt:String(r.updatedAt||r.startedAt||new Date().toISOString()),a4:+r.a4||440,stretch:r.stretch?1:0,keys:{},synced:false};
+      for(var k in r.keys){ var e=r.keys[k]; if(+k>=1&&+k<=88&&e&&Array.isArray(e.b)&&Array.isArray(e.l)&&isFinite(e.b[0])&&isFinite(e.l[0])) s.keys[+k]={b:[+e.b[0],+e.b[1]||0,String(e.b[2]||'')],l:[+e.l[0],+e.l[1]||0,String(e.l[2]||'')]}; }
+      var i=-1; sessions.forEach(function(x,j){ if(x.id===s.id) i=j; });
+      if(i<0){ sessions.push(s); n++; } else if(s.updatedAt>sessions[i].updatedAt){ sessions[i]=s; n++; } else return;
+      push(s.id);
+    });
+    pickActive(); saveLocal(); renderAll();
+    $('backupmsg').textContent = n ? 'Restored '+n+' tuning'+(n===1?'':'s')+'.' : 'Nothing new in that backup.';
+  }catch(e){ $('backupmsg').textContent='That file is not a Piano Tuner backup.'; }
+}
+function renderAll(){ renderNote(); renderReading(); renderKeyboard(); renderHistory(); renderSync(); }
+function syncInputs(){ $('a4').value=S.a4; $('stretch').value=S.stretch; $('tol').value=S.tol; $('adv').value=S.adv; }
+function route(){
+  var h=location.hash==='#history'?'history':'tune';
+  $('view-tune').hidden=h!=='tune'; $('view-history').hidden=h!=='history';
+  $('tab-tune').toggleAttribute('aria-current',false); $('tab-history').toggleAttribute('aria-current',false);
+  $('tab-'+h).setAttribute('aria-current','page');
+  if(h==='history') renderHistory(); else centerKey();
+}
+function newSession(){
+  var now=new Date();
+  var s={id:'t'+now.getTime().toString(36)+Math.floor(Math.random()*1296).toString(36), name:'Tuning '+now.toLocaleDateString([], {dateStyle:'medium'}),
+    startedAt:now.toISOString(), updatedAt:now.toISOString(), a4:S.a4, stretch:S.stretch, keys:{}, synced:false};
+  sessions.unshift(s); activeId=s.id; return s;
+}
+function saveReading(){
+  if(!reading) return;
+  var s=active()||newSession(), now=new Date().toISOString();
+  var v=[Math.round(reading.cents*10)/10, Math.round(reading.hz*100)/100, now];
+  var e=s.keys[S.key];
+  s.keys[S.key] = e ? {b:e.b,l:v} : {b:v,l:v};
+  s.updatedAt=now; s.a4=S.a4; s.stretch=S.stretch; s.synced=false;
+  saveLocal(); push(s.id);
+  if(S.adv && S.key<88) selectKey(S.key+1); else { renderNote(); renderKeyboard(); }
+}
+
+// ---------- wiring ----------
+[-50,-25,0,25,50].forEach(function(v){
+  var m=$('meter'), t=el('div','tick'+(v===0?' mid':'')); t.style.left=(v+50)+'%'; m.insertBefore(t,$('needle'));
+  var l=el('span','ticklabel',(v>0?'+':v<0?'−':'')+Math.abs(v)); l.style.left=(v+50)+'%'; m.appendChild(l);
+});
+loadLocal(); pickActive(); buildKeyboard(); syncInputs(); renderAll(); route();
+window.addEventListener('hashchange',route);
+$('prev').onclick=function(){selectKey(S.key-1)}; $('next').onclick=function(){selectKey(S.key+1)};
+$('listen').onclick=function(){ if(timer) stopMic(); else startMic(); };
+$('pickfile').onclick=function(){ $('file').click(); };
+$('file').onchange=function(){ var f=this.files&&this.files[0]; this.value=''; if(f) analyzeFile(f); };
+$('save').onclick=saveReading; $('tone').onclick=playTone;
+$('export').onclick=exportBackup;
+$('import').onclick=function(){ $('importfile').click(); };
+$('importfile').onchange=function(){ var f=this.files&&this.files[0]; this.value=''; if(f) importBackup(f); };
+$('newsess').onclick=function(){ newSession(); saveLocal(); location.hash='#tune'; renderAll(); };
+$('a4').onchange=function(){ var v=parseFloat(this.value); S.a4=(v>=430&&v<=450)?v:440; this.value=S.a4; selectKey(S.key,false); };
+$('stretch').onchange=function(){ S.stretch=+this.value; selectKey(S.key,false); };
+$('tol').onchange=function(){ S.tol=+this.value; saveLocal(); renderAll(); };
+$('adv').onchange=function(){ S.adv=+this.value; saveLocal(); };
+document.addEventListener('keydown',function(e){ if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT') return; if(e.key==='ArrowLeft') selectKey(S.key-1); if(e.key==='ArrowRight') selectKey(S.key+1); });
+initDb();
+</script>
+</body>
+</html>
