@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Piano Tuner</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -39,7 +39,9 @@
 *{box-sizing:border-box}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.45;-webkit-text-size-adjust:100%}
-main{max-width:560px;margin:0 auto;padding:16px 16px 40px;display:flex;flex-direction:column;gap:14px}
+main{max-width:640px;margin:0 auto;padding:16px max(16px,env(safe-area-inset-right)) max(40px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:14px}
+.view{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}
+.histgrid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 h1{font-family:var(--display);font-weight:700;font-size:22px;margin:0;letter-spacing:-.01em}
 h2{font-family:var(--display);font-weight:700;font-size:18px;margin:0;text-wrap:balance}
@@ -93,10 +95,10 @@ button{cursor:pointer}
 
 /* keyboard */
 .kbwrap{overflow-x:auto;border-radius:10px;border:1px solid var(--line);background:var(--ebony);-webkit-overflow-scrolling:touch}
-.kb{position:relative;height:128px}
+.kb{position:relative;height:var(--kbh,128px);width:max(100%,1456px)}
 .key{position:absolute;top:0;border:0;padding:0;margin:0}
-.key.w{height:128px;background:var(--ivory);border-right:1px solid var(--keyline);border-radius:0 0 4px 4px;color:#3a3a36}
-.key.b{height:78px;background:var(--ebony);border-radius:0 0 3px 3px;z-index:2;border:1px solid #000}
+.key.w{height:var(--kbh,128px);background:var(--ivory);border-right:1px solid var(--keyline);border-radius:0 0 4px 4px;color:#3a3a36}
+.key.b{height:calc(var(--kbh,128px)*.61);background:var(--ebony);border-radius:0 0 3px 3px;z-index:2;border:1px solid #000}
 .key .lab{position:absolute;left:0;right:0;bottom:16px;text-align:center;font-family:var(--mono);font-size:10px;pointer-events:none}
 .key .dot{position:absolute;left:50%;bottom:5px;width:8px;height:8px;margin-left:-4px;border-radius:50%;pointer-events:none}
 .key.b .dot{bottom:6px}
@@ -141,6 +143,37 @@ details[open] summary{margin-bottom:12px}
 .kb.survey .key.sel.w{background:#9fd3e4}
 .kb.survey .key.sel.b{background:#2f8fae}
 [hidden]{display:none!important}
+
+/* ---------- layouts by screen ---------- */
+/* Tablets in portrait: a little more room */
+@media (min-width:700px){ main{max-width:760px} }
+
+/* iPad landscape and computers: two columns, whole keyboard visible when it fits */
+@media (min-width:1000px){
+  main{max-width:1240px}
+  .kb{width:max(100%,1040px)}
+  .view.tune{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);grid-template-areas:"main side" "kb kb"}
+  .view.tune .a-main{grid-area:main} .view.tune .a-side{grid-area:side} .view.tune .a-kb{grid-area:kb}
+  .view.survey .a-main{width:100%;max-width:780px;justify-self:center}
+  .histgrid{grid-template-columns:repeat(auto-fill,minmax(460px,1fr))}
+  .notename .big{font-size:68px}
+}
+
+/* Phones turned sideways: short screen, so split the main card into two columns */
+@media (orientation:landscape) and (max-height:540px){
+  :root{--kbh:96px}
+  main{max-width:none;padding-top:max(8px,env(safe-area-inset-top));gap:10px}
+  h1{font-size:18px}
+  .card{padding:12px 16px;gap:10px}
+  .notename .big{font-size:44px}
+  .tunecard,.svcard{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);column-gap:24px;row-gap:10px;align-items:center}
+  .tunecard{grid-template-areas:"note meter" "note lvl" "read act" "adv act2" "saved mic"}
+  .svcard{grid-template-areas:"head head" "bar bar" "note status" "note lvl" "note act" "mic mic"}
+  .g-note{grid-area:note} .g-meter{grid-area:meter} .g-read{grid-area:read} .g-adv{grid-area:adv}
+  .g-lvl{grid-area:lvl} .g-act{grid-area:act} .g-act2{grid-area:act2} .g-mic{grid-area:mic}
+  .g-saved{grid-area:saved} .g-head{grid-area:head} .g-bar{grid-area:bar} .g-status{grid-area:status}
+  .cents{font-size:30px}
+}
 </style>
 </head>
 <body>
@@ -154,9 +187,9 @@ details[open] summary{margin-bottom:12px}
     </nav>
   </header>
 
-  <section id="view-tune" style="display:contents">
-    <div class="card">
-      <div class="notebar">
+  <section id="view-tune" class="view tune">
+    <div class="card a-main tunecard">
+      <div class="notebar g-note">
         <button class="btn step" id="prev" aria-label="Previous key">&#8249;</button>
         <div class="notename">
           <div class="big" id="noteName">A<sub>4</sub></div>
@@ -165,34 +198,34 @@ details[open] summary{margin-bottom:12px}
         <button class="btn step" id="next" aria-label="Next key">&#8250;</button>
       </div>
 
-      <div class="meter" id="meter" aria-hidden="true">
+      <div class="meter g-meter" id="meter" aria-hidden="true">
         <span class="endlabel" style="left:0">Flat</span>
         <span class="endlabel" style="right:0">Sharp</span>
         <div class="track"><div class="zone" id="zone"></div></div>
         <div class="needle idle" id="needle"></div>
       </div>
 
-      <div class="readout">
+      <div class="readout g-read">
         <div class="cents" id="cents" aria-live="off">– –</div>
         <div><span class="pill" id="pill">No reading yet</span></div>
       </div>
-      <div class="advice" id="advice">Play the key once and let it ring.</div>
-      <div class="level" title="Microphone level"><i id="level"></i></div>
+      <div class="advice g-adv" id="advice">Play the key once and let it ring.</div>
+      <div class="level g-lvl" title="Microphone level"><i id="level"></i></div>
 
-      <div class="row">
+      <div class="row g-act">
         <button class="btn primary" id="listen">Listen with microphone</button>
         <button class="btn" id="pickfile">Analyze a recording</button>
         <input type="file" id="file" accept="audio/*,video/*" hidden>
       </div>
-      <div class="notice" id="micnote" hidden></div>
-      <div class="row">
+      <div class="notice g-mic" id="micnote" hidden></div>
+      <div class="row g-act2">
         <button class="btn" id="save" disabled>Save reading</button>
         <button class="btn" id="tone">Play target tone</button>
       </div>
-      <div class="small muted" id="savedline"></div>
+      <div class="small muted g-saved" id="savedline"></div>
     </div>
 
-    <div class="card">
+    <div class="card a-kb">
       <div class="sesshead">
         <h2>Your 88 keys</h2>
         <span class="small muted" id="sessline">No tuning started</span>
@@ -205,7 +238,7 @@ details[open] summary{margin-bottom:12px}
       </div>
     </div>
 
-    <div class="card">
+    <div class="card a-side">
       <details>
         <summary>Tuning settings</summary>
         <div class="fields">
@@ -237,8 +270,8 @@ details[open] summary{margin-bottom:12px}
     </div>
   </section>
 
-  <section id="view-survey" style="display:contents" hidden>
-    <div class="card" id="svIntro">
+  <section id="view-survey" class="view survey" hidden>
+    <div class="card a-main" id="svIntro">
       <h2>Record the piano as it is</h2>
       <div class="muted">Before you tune, go key by key from the bottom (A0) to the top (C8). Play each key when asked. When the tuner hears a steady note it saves it, marks the key green and moves on. Each survey is saved in History, so you can see where every key started.</div>
       <div class="row">
@@ -248,13 +281,13 @@ details[open] summary{margin-bottom:12px}
       <div class="small muted" id="svResumeLine"></div>
     </div>
 
-    <div class="card" id="svRun" hidden>
-      <div class="sesshead">
+    <div class="card a-main svcard" id="svRun" hidden>
+      <div class="sesshead g-head">
         <h2 id="svTitle">Survey</h2>
         <span class="small muted mono" id="svCount">0 of 88 recorded</span>
       </div>
-      <div class="bar"><i id="svBar"></i></div>
-      <div class="notebar">
+      <div class="bar g-bar"><i id="svBar"></i></div>
+      <div class="notebar g-note">
         <button class="btn step" id="svPrev" aria-label="Previous key">&#8249;</button>
         <div class="notename">
           <div class="big" id="svNote">A<sub>0</sub></div>
@@ -262,21 +295,21 @@ details[open] summary{margin-bottom:12px}
         </div>
         <button class="btn step" id="svNext" aria-label="Skip to the next key">&#8250;</button>
       </div>
-      <div class="sv-status" aria-live="polite">
+      <div class="sv-status g-status" aria-live="polite">
         <div class="sv-light" id="svLight" aria-hidden="true"></div>
         <div>
           <div class="sv-msg" id="svMsg"></div>
           <div class="small muted" id="svSub"></div>
         </div>
       </div>
-      <div class="level" title="Microphone level"><i id="svLevel"></i></div>
-      <div class="row">
+      <div class="level g-lvl" title="Microphone level"><i id="svLevel"></i></div>
+      <div class="row g-act">
         <button class="btn primary" id="svListen">Start listening</button>
       </div>
-      <div class="notice" id="svMicNote" hidden></div>
+      <div class="notice g-mic" id="svMicNote" hidden></div>
     </div>
 
-    <div class="card" id="svKbCard" hidden>
+    <div class="card a-kb" id="svKbCard" hidden>
       <div class="sesshead">
         <h2>Progress</h2>
         <span class="small muted">Tap any key to jump to it</span>
@@ -289,11 +322,11 @@ details[open] summary{margin-bottom:12px}
     </div>
   </section>
 
-  <section id="view-history" style="display:contents" hidden>
+  <section id="view-history" class="view history" hidden>
     <div class="row">
-      <button class="btn primary" id="newsess">Start a new tuning</button>
+      <button class="btn primary" id="newsess" style="flex:0 1 320px">Start a new tuning</button>
     </div>
-    <div id="histlist" style="display:contents"></div>
+    <div id="histlist" class="histgrid"></div>
     <div class="small muted" id="syncline"></div>
     <div class="row" id="backuprow">
       <button class="btn small" id="export">Download a backup</button>
@@ -578,19 +611,18 @@ function renderNote(){
   $('savedline').textContent = e ? 'Saved for this key: started at '+fmtC(e.b[0])+', latest '+fmtC(e.l[0])+'.' : '';
   $('zone').style.left=(50-S.tol)+'%'; $('zone').style.width=(2*S.tol)+'%';
 }
-var KW=30, BW=18;
+var WHITE=52, BLACKW=0.6; // key sizes as a share of one white key
 function buildKeyboard(kbId, prefix, onPick){
   var kb=$(kbId), wi=0; kb.textContent='';
   for(var k=1;k<=88;k++){
     var b=document.createElement('button'); b.type='button'; b.dataset.k=k; b.setAttribute('aria-label',noteLabel(k)); b.id=prefix+k;
-    if(isWhite(k)){ b.className='key w'; b.style.left=(wi*KW)+'px'; b.style.width=KW+'px';
+    if(isWhite(k)){ b.className='key w'; b.style.left=(wi/WHITE*100)+'%'; b.style.width=(100/WHITE)+'%';
       if(midi(k)%12===0||k===1){ var l=document.createElement('span'); l.className='lab'; l.textContent=noteLabel(k); b.appendChild(l); }
       wi++; }
-    else { b.className='key b'; b.style.left=(wi*KW-BW/2)+'px'; b.style.width=BW+'px'; }
+    else { b.className='key b'; b.style.left=((wi-BLACKW/2)/WHITE*100)+'%'; b.style.width=(BLACKW*100/WHITE)+'%'; }
     var d=document.createElement('span'); d.className='dot'; b.appendChild(d);
     kb.appendChild(b);
   }
-  kb.style.width=(wi*KW)+'px';
   kb.addEventListener('click',function(ev){ var t=ev.target.closest('.key'); if(t) onPick(+t.dataset.k); });
 }
 function renderKeyboard(){
@@ -604,7 +636,7 @@ function renderKeyboard(){
   $('sessline').textContent = s ? s.name+' · '+n+' of 88 keys saved' : 'No tuning started';
 }
 function centerKey(){
-  var b=$('key-'+S.key), w=$('kbwrap');
+  var b=$('key-'+S.key), w=$('kbwrap'); if(!b || !w.clientWidth) return;
   w.scrollLeft=b.offsetLeft-(w.clientWidth-b.offsetWidth)/2;
 }
 function selectKey(k,scroll){
@@ -847,6 +879,11 @@ $('svTune').onclick=function(){
   renderSurvey(); location.hash='#tune'; selectKey(1); renderAll();
 };
 window.addEventListener('hashchange',route);
+var resizeT=null, wide=window.matchMedia('(min-width:1000px)');
+function onResize(){ clearTimeout(resizeT); resizeT=setTimeout(function(){ if(VIEW==='tune') centerKey(); if(VIEW==='survey') centerSvKey(); },150); }
+window.addEventListener('resize',onResize); window.addEventListener('orientationchange',onResize);
+function settingsOpen(){ var d=document.querySelector('.a-side details'); if(d && wide.matches) d.open=true; }
+if(wide.addEventListener) wide.addEventListener('change',settingsOpen); settingsOpen();
 $('prev').onclick=function(){selectKey(S.key-1)}; $('next').onclick=function(){selectKey(S.key+1)};
 $('listen').onclick=function(){ if(timer) stopMic(); else startMic(); };
 $('pickfile').onclick=function(){ $('file').click(); };
