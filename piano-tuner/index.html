@@ -124,6 +124,22 @@ details[open] summary{margin-bottom:12px}
 .chart{overflow-x:auto}
 .chart svg{display:block;width:100%;min-width:480px;height:auto}
 .tag{font-size:12px;font-weight:600;color:var(--accent);border:1px solid var(--accent);border-radius:999px;padding:1px 8px}
+
+/* survey */
+.bar{height:8px;border-radius:4px;background:var(--bg);overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--good);transition:width .25s}
+.sv-status{display:flex;align-items:center;gap:14px;min-height:64px}
+.sv-light{flex:0 0 56px;width:56px;height:56px;border-radius:50%;border:3px solid var(--line);display:grid;place-items:center;font-size:28px;font-weight:700;color:#fff;transition:background .2s,border-color .2s}
+.sv-light.listening{border-color:var(--accent);animation:svpulse 1.4s ease-in-out infinite}
+.sv-light.hearing{border-color:var(--warn);background:color-mix(in srgb,var(--warn) 25%,transparent)}
+.sv-light.done{background:var(--good);border-color:var(--good)}
+@keyframes svpulse{50%{box-shadow:0 0 0 9px color-mix(in srgb,var(--accent) 22%,transparent)}}
+@media (prefers-reduced-motion: reduce){.sv-light.listening{animation:none}}
+.sv-msg{font-weight:600;font-size:17px}
+.kb.survey .key.rec.w{background:#a8dcb8}
+.kb.survey .key.rec.b{background:#2e8a55}
+.kb.survey .key.sel.w{background:#9fd3e4}
+.kb.survey .key.sel.b{background:#2f8fae}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -133,6 +149,7 @@ details[open] summary{margin-bottom:12px}
     <h1>Piano Tuner</h1>
     <nav class="tabs" aria-label="Views">
       <a href="#tune" id="tab-tune">Tune</a>
+      <a href="#survey" id="tab-survey">Survey</a>
       <a href="#history" id="tab-history">History</a>
     </nav>
   </header>
@@ -217,6 +234,58 @@ details[open] summary{margin-bottom:12px}
         </div>
         <p class="small muted" style="margin:12px 0 0">Keys below C3 are measured on an overtone (the 2nd or 4th partial) because the fundamental is too quiet for most microphones. That gives the bass its natural stretch.</p>
       </details>
+    </div>
+  </section>
+
+  <section id="view-survey" style="display:contents" hidden>
+    <div class="card" id="svIntro">
+      <h2>Record the piano as it is</h2>
+      <div class="muted">Before you tune, go key by key from the bottom (A0) to the top (C8). Play each key when asked. When the tuner hears a steady note it saves it, marks the key green and moves on. Each survey is saved in History, so you can see where every key started.</div>
+      <div class="row">
+        <button class="btn primary" id="svStart">Start a new survey</button>
+        <button class="btn" id="svResume" hidden>Continue survey</button>
+      </div>
+      <div class="small muted" id="svResumeLine"></div>
+    </div>
+
+    <div class="card" id="svRun" hidden>
+      <div class="sesshead">
+        <h2 id="svTitle">Survey</h2>
+        <span class="small muted mono" id="svCount">0 of 88 recorded</span>
+      </div>
+      <div class="bar"><i id="svBar"></i></div>
+      <div class="notebar">
+        <button class="btn step" id="svPrev" aria-label="Previous key">&#8249;</button>
+        <div class="notename">
+          <div class="big" id="svNote">A<sub>0</sub></div>
+          <div class="meta small muted mono" id="svMeta"></div>
+        </div>
+        <button class="btn step" id="svNext" aria-label="Skip to the next key">&#8250;</button>
+      </div>
+      <div class="sv-status" aria-live="polite">
+        <div class="sv-light" id="svLight" aria-hidden="true"></div>
+        <div>
+          <div class="sv-msg" id="svMsg"></div>
+          <div class="small muted" id="svSub"></div>
+        </div>
+      </div>
+      <div class="level" title="Microphone level"><i id="svLevel"></i></div>
+      <div class="row">
+        <button class="btn primary" id="svListen">Start listening</button>
+      </div>
+      <div class="notice" id="svMicNote" hidden></div>
+    </div>
+
+    <div class="card" id="svKbCard" hidden>
+      <div class="sesshead">
+        <h2>Progress</h2>
+        <span class="small muted">Tap any key to jump to it</span>
+      </div>
+      <div class="kbwrap" id="svKbWrap"><div class="kb survey" id="svKb"></div></div>
+      <div class="row">
+        <button class="btn" id="svFinish">Finish and see History</button>
+        <button class="btn" id="svTune">Tune from this survey</button>
+      </div>
     </div>
   </section>
 
@@ -326,6 +395,9 @@ var S={key:49,a4:440,stretch:0,tol:2,adv:0};
 var sessions=[], activeId=null, db=null, syncState='local';
 var reading=null;      // {cents,hz,held}
 var recent=[];
+var VIEW='tune';
+// Survey: walk the keys, wait for a fresh strike, save a steady reading, move on.
+var SV={on:false,key:1,state:'wait',recent:[],armed:false,minRms:Infinity,lock:0,last:null,timer:null};
 var LS='pianoTuner.v1';
 function $(id){return document.getElementById(id)}
 function active(){ for(var i=0;i<sessions.length;i++) if(sessions[i].id===activeId) return sessions[i]; return null; }
@@ -340,7 +412,7 @@ function pickActive(){
   var s=sessions[0];
   activeId = (s && Date.now()-Date.parse(s.updatedAt) < 12*3600*1000) ? s.id : null;
 }
-function body(s){ return {name:s.name,startedAt:s.startedAt,updatedAt:s.updatedAt,a4:s.a4,stretch:s.stretch,keys:s.keys}; }
+function body(s){ return {name:s.name,startedAt:s.startedAt,updatedAt:s.updatedAt,a4:s.a4,stretch:s.stretch,survey:s.survey?1:0,keys:s.keys}; }
 
 var pending={}, writing={};
 function push(id){ if(!db) return; pending[id]=true; if(!writing[id]) runPush(id); }
@@ -381,10 +453,16 @@ async function initDb(){
 // ---------- audio ----------
 var ctx=null, stream=null, nodes=null, timer=null, buf=null, lvlbuf=null;
 function ensureCtx(){ if(!ctx){ var AC=window.AudioContext||window.webkitAudioContext; ctx=new AC(); } if(ctx.state==='suspended') ctx.resume(); return ctx; }
-function measureHz(){ return targetHz(S.key)*partial(S.key); }
+function curKey(){ return VIEW==='survey' ? SV.key : S.key; }
+function measureHz(){ var k=curKey(); return targetHz(k)*partial(k); }
+function micButtons(){
+  var on=!!timer;
+  $('listen').textContent=on?'Stop listening':'Listen with microphone'; $('listen').className=on?'btn live':'btn primary';
+  $('svListen').textContent=on?'Pause':'Start listening'; $('svListen').className=on?'btn live':'btn primary';
+}
 function retune(){ if(nodes){ var f=measureHz(); nodes.bp1.frequency.value=f; nodes.bp2.frequency.value=f; } }
 async function startMic(){
-  $('micnote').hidden=true;
+  $('micnote').hidden=true; $('svMicNote').hidden=true;
   try{
     ensureCtx();
     if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia) throw new Error('unsupported');
@@ -397,30 +475,37 @@ async function startMic(){
     nodes={src:src,bp1:bp1,bp2:bp2,an:an,lv:lv}; retune();
     buf=new Float32Array(an.fftSize); lvlbuf=new Float32Array(lv.fftSize);
     timer=setInterval(tick,110);
-    $('listen').textContent='Stop listening'; $('listen').className='btn live';
+    micButtons(); svResetKey(); renderSurveyStatus();
   }catch(e){
     stopMic();
     var denied = e && (e.name==='NotAllowedError'||e.name==='SecurityError');
-    $('micnote').textContent = 'The microphone is not available in this view' + (denied?' (permission was refused)':'') +
-      '. Record the key ringing for a few seconds and use “Analyze a recording”, or open this tuner as a file in Chrome or Edge on a computer for live listening.';
-    $('micnote').hidden=false;
+    var msg = 'The microphone is not available here' + (denied?' (permission was refused)':'') +
+      '. Allow microphone access for this site in your browser settings and try again. On the Tune tab you can also record a key and use “Analyze a recording”.';
+    $('micnote').textContent=msg; $('micnote').hidden=false;
+    $('svMicNote').textContent=msg; $('svMicNote').hidden=false;
   }
 }
 function stopMic(){
   if(timer){clearInterval(timer);timer=null}
   if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}
   if(nodes){try{nodes.src.disconnect()}catch(e){} nodes=null}
-  $('listen').textContent='Listen with microphone'; $('listen').className='btn primary'; $('level').style.width='0';
+  micButtons(); $('level').style.width='0'; $('svLevel').style.width='0';
+  renderSurveyStatus();
 }
 function tick(){
   if(!nodes) return;
   nodes.lv.getFloatTimeDomainData(lvlbuf);
   var e=0; for(var i=0;i<lvlbuf.length;i++) e+=lvlbuf[i]*lvlbuf[i];
   var dbv=20*Math.log10(Math.sqrt(e/lvlbuf.length)+1e-7);
-  $('level').style.width=Math.max(0,Math.min(100,(dbv+70)*1.6))+'%';
+  var lw=Math.max(0,Math.min(100,(dbv+70)*1.6))+'%';
+  $('level').style.width=lw; $('svLevel').style.width=lw;
   nodes.an.getFloatTimeDomainData(buf);
-  var p=partial(S.key), r=detectPitch(buf,ctx.sampleRate,measureHz());
+  var r=detectPitch(buf,ctx.sampleRate,measureHz());
   var now=Date.now();
+  if(VIEW==='survey'){
+    var be=0; for(var j=buf.length-4096;j<buf.length;j++) be+=buf[j]*buf[j];
+    surveyFeed(r, Math.sqrt(be/4096), now); return;
+  }
   if(r && r.far){ recent=[]; reading=null; showFar(r.far); return; }
   if(r){ recent.push({c:r.cents,t:now}); }
   recent=recent.filter(function(x){return now-x.t<1500}).slice(-9);
@@ -494,10 +579,10 @@ function renderNote(){
   $('zone').style.left=(50-S.tol)+'%'; $('zone').style.width=(2*S.tol)+'%';
 }
 var KW=30, BW=18;
-function buildKeyboard(){
-  var kb=$('kb'), wi=0; kb.textContent='';
+function buildKeyboard(kbId, prefix, onPick){
+  var kb=$(kbId), wi=0; kb.textContent='';
   for(var k=1;k<=88;k++){
-    var b=document.createElement('button'); b.type='button'; b.dataset.k=k; b.setAttribute('aria-label',noteLabel(k)); b.id='key-'+k;
+    var b=document.createElement('button'); b.type='button'; b.dataset.k=k; b.setAttribute('aria-label',noteLabel(k)); b.id=prefix+k;
     if(isWhite(k)){ b.className='key w'; b.style.left=(wi*KW)+'px'; b.style.width=KW+'px';
       if(midi(k)%12===0||k===1){ var l=document.createElement('span'); l.className='lab'; l.textContent=noteLabel(k); b.appendChild(l); }
       wi++; }
@@ -506,7 +591,7 @@ function buildKeyboard(){
     kb.appendChild(b);
   }
   kb.style.width=(wi*KW)+'px';
-  kb.addEventListener('click',function(ev){ var t=ev.target.closest('.key'); if(t) selectKey(+t.dataset.k,false); });
+  kb.addEventListener('click',function(ev){ var t=ev.target.closest('.key'); if(t) onPick(+t.dataset.k); });
 }
 function renderKeyboard(){
   var s=active();
@@ -562,7 +647,10 @@ function renderHistory(){
   sessions.forEach(function(s){
     var st=stats(s), c=el('div','card sess');
     var h=el('div','sesshead'); var t=el('h2',null,s.name); h.appendChild(t);
-    if(s.id===activeId) h.appendChild(el('span','tag','Current'));
+    var tags=el('span'); tags.style.display='flex'; tags.style.gap='6px';
+    if(s.survey) tags.appendChild(el('span','tag','Survey'));
+    if(s.id===activeId) tags.appendChild(el('span','tag','Current'));
+    h.appendChild(tags);
     c.appendChild(h);
     c.appendChild(el('div','small muted','A4 = '+s.a4+' Hz · '+(s.stretch?'typical treble stretch':'equal temperament')+' · last saved '+new Date(s.updatedAt).toLocaleString([], {dateStyle:'medium',timeStyle:'short'})));
     var g=el('div','stats');
@@ -598,7 +686,7 @@ async function importBackup(file){
     var o=JSON.parse(await file.text()), list=(o&&o.sessions)||[], n=0;
     list.forEach(function(r){
       if(!r||typeof r.id!=='string'||!/^[A-Za-z0-9_-]{1,60}$/.test(r.id)||!r.keys||typeof r.keys!=='object') return;
-      var s={id:r.id,name:String(r.name||'Tuning'),startedAt:String(r.startedAt||r.updatedAt||new Date().toISOString()),updatedAt:String(r.updatedAt||r.startedAt||new Date().toISOString()),a4:+r.a4||440,stretch:r.stretch?1:0,keys:{},synced:false};
+      var s={id:r.id,name:String(r.name||'Tuning'),startedAt:String(r.startedAt||r.updatedAt||new Date().toISOString()),updatedAt:String(r.updatedAt||r.startedAt||new Date().toISOString()),a4:+r.a4||440,stretch:r.stretch?1:0,survey:r.survey?1:0,keys:{},synced:false};
       for(var k in r.keys){ var e=r.keys[k]; if(+k>=1&&+k<=88&&e&&Array.isArray(e.b)&&Array.isArray(e.l)&&isFinite(e.b[0])&&isFinite(e.l[0])) s.keys[+k]={b:[+e.b[0],+e.b[1]||0,String(e.b[2]||'')],l:[+e.l[0],+e.l[1]||0,String(e.l[2]||'')]}; }
       var i=-1; sessions.forEach(function(x,j){ if(x.id===s.id) i=j; });
       if(i<0){ sessions.push(s); n++; } else if(s.updatedAt>sessions[i].updatedAt){ sessions[i]=s; n++; } else return;
@@ -608,14 +696,118 @@ async function importBackup(file){
     $('backupmsg').textContent = n ? 'Restored '+n+' tuning'+(n===1?'':'s')+'.' : 'Nothing new in that backup.';
   }catch(e){ $('backupmsg').textContent='That file is not a Piano Tuner backup.'; }
 }
-function renderAll(){ renderNote(); renderReading(); renderKeyboard(); renderHistory(); renderSync(); }
+// ---------- survey ----------
+function svSession(){ for(var i=0;i<sessions.length;i++) if(sessions[i].id===S.svSid) return sessions[i]; return null; }
+function svCount(s){ return s ? Object.keys(s.keys).length : 0; }
+function svNextOpen(from){
+  var s=svSession(); if(!s) return Math.min(88,from+1);
+  for(var k=from+1;k<=88;k++) if(!s.keys[k]) return k;
+  for(k=1;k<from;k++) if(!s.keys[k]) return k;
+  return 0;
+}
+function svResetKey(){ SV.recent=[]; SV.armed=false; SV.minRms=Infinity; if(SV.state!=='done') SV.state='wait'; }
+function svGo(k){
+  if(SV.timer){ clearTimeout(SV.timer); SV.timer=null; }
+  SV.key=Math.max(1,Math.min(88,k)); SV.state='wait'; SV.lock=Date.now()+250; svResetKey();
+  S.svKey=SV.key; saveLocal(); retune(); renderSurvey(); centerSvKey();
+}
+function svBegin(resume){
+  var s=resume?svSession():null;
+  if(!s){
+    s=newSession(); s.survey=1;
+    s.name='Survey '+new Date().toLocaleDateString([], {dateStyle:'medium'});
+    S.svSid=s.id; saveLocal(); push(s.id);
+  }
+  activeId=s.id; SV.on=true;
+  var at = resume ? (S.svKey||0) : 0;
+  var start = at && !s.keys[at] ? at : svNextOpen(at);
+  svGo(start||1);
+  renderKeyboard();
+  if(!timer) startMic();
+}
+// One analysis frame. r = detectPitch result, rms = level of the newest part of the band-passed signal.
+function surveyFeed(r, rms, now){
+  if(!SV.on || SV.state==='done' || SV.state==='saved' || now<SV.lock) return;
+  // Wait for a new strike, so the key before (still ringing) is never saved as this one.
+  if(!SV.armed){
+    SV.minRms=Math.min(SV.minRms,rms);
+    if(rms>0.0008 && rms>SV.minRms*2.5) SV.armed=true; else return;
+  }
+  if(r && r.far){ SV.recent=[]; SV.state='far'; SV.farDir=r.far; renderSurveyStatus(); return; }
+  if(r) SV.recent.push({c:r.cents,t:now});
+  SV.recent=SV.recent.filter(function(x){return now-x.t<1200});
+  if(!SV.recent.length){ if(SV.state!=='far') SV.state='wait'; renderSurveyStatus(); return; }
+  SV.state='hearing';
+  // Save once the last five readings agree (bass reads an overtone, so it gets more slack).
+  var bass=partial(SV.key)>1, need=bass?7:5, last=SV.recent.slice(-need), cs=last.map(function(x){return x.c});
+  var spread=Math.max.apply(null,cs)-Math.min.apply(null,cs), tol = bass ? 6 : 4;
+  if(last.length===need && spread<=tol && last[need-1].t-last[0].t>=350) surveySave(median(cs));
+  else renderSurveyStatus();
+}
+function surveySave(c){
+  var s=svSession(); if(!s) return;
+  var k=SV.key, now=new Date().toISOString();
+  var v=[Math.round(c*10)/10, Math.round(targetHz(k)*Math.pow(2,c/1200)*100)/100, now];
+  var e=s.keys[k];
+  // Keep a later tuning result if this key was already tuned after the survey.
+  s.keys[k] = (e && e.l[2]!==e.b[2]) ? {b:v,l:e.l} : {b:v,l:v};
+  s.updatedAt=now; s.a4=S.a4; s.stretch=S.stretch; s.synced=false;
+  saveLocal(); push(s.id);
+  SV.last={k:k,c:v[0]}; SV.state='saved';
+  renderSurvey();
+  SV.timer=setTimeout(function(){
+    SV.timer=null; if(SV.key!==k) return;
+    var nx=svNextOpen(k);
+    if(nx) svGo(nx); else { SV.state='done'; renderSurvey(); }
+  }, 900);
+}
+function centerSvKey(){
+  var b=$('svkey-'+SV.key), w=$('svKbWrap');
+  if(b && w.clientWidth) w.scrollLeft=b.offsetLeft-(w.clientWidth-b.offsetWidth)/2;
+}
+function renderSurvey(){
+  var s=svSession(), n=svCount(s);
+  if(SV.on && !s) SV.on=false;
+  $('svIntro').hidden=SV.on; $('svRun').hidden=!SV.on; $('svKbCard').hidden=!SV.on;
+  var canResume = !SV.on && s && n<88;
+  $('svResume').hidden=!canResume;
+  $('svResumeLine').textContent = canResume ? s.name+': '+n+' of 88 keys recorded so far.' : (s && !SV.on ? 'Last survey: '+s.name+', all 88 keys recorded.' : '');
+  if(!SV.on) return;
+  var k=SV.key, m=midi(k), oct=Math.floor(m/12)-1, alt=ALT[m%12], p=partial(k);
+  var note=$('svNote'); note.textContent=NAMES[m%12]; var sub=document.createElement('sub'); sub.textContent=oct; note.appendChild(sub);
+  $('svMeta').textContent='Key '+k+' of 88'+(alt?' · '+alt+oct:'')+' · target '+targetHz(k).toFixed(2)+' Hz'+(p>1?' · reads partial '+p:'');
+  $('svTitle').textContent=s.name;
+  $('svCount').textContent=n+' of 88 recorded';
+  $('svBar').style.width=(n/88*100)+'%';
+  $('svPrev').disabled=k<=1; $('svNext').disabled=k>=88;
+  for(var i=1;i<=88;i++){ var b=$('svkey-'+i); b.classList.toggle('sel',i===k); b.classList.toggle('rec',!!s.keys[i]); }
+  renderSurveyStatus();
+}
+function renderSurveyStatus(){
+  if(!SV.on) return;
+  var s=svSession(); if(!s) return;
+  var k=SV.key, lab=noteLabel(k), e=s.keys[k], light=$('svLight'), msg='', sub='', cl='';
+  if(SV.state==='done'){ cl='done'; msg='All 88 keys recorded'; sub='Tap Finish to see the results in History, or tap any key to record it again.'; }
+  else if(SV.state==='saved'){ cl='done'; msg=lab+' recorded: '+fmtC(SV.last.c); sub='Moving to the next key…'; }
+  else if(!timer){ cl=e?'done':''; msg= e ? lab+' recorded: '+fmtC(e.b[0]) : 'Ready for '+lab; sub='Tap Start listening, then play the key.'; }
+  else if(SV.state==='far'){ cl='hearing'; msg='That is not '+lab; sub='It sounds more than a semitone and a half '+(SV.farDir<0?'flat':'sharp')+'. Check the key, or tap › to skip it.'; }
+  else if(SV.state==='hearing'){ cl='hearing'; msg='Hearing '+lab+'… let it ring'; sub= SV.recent.length ? 'About '+fmtC(median(SV.recent.map(function(x){return x.c}))) : ''; }
+  else if(e){ cl='done'; msg=lab+' recorded: '+fmtC(e.b[0]); sub='Play it again to replace this reading, or tap › to move on.'; }
+  else { cl='listening'; msg='Play '+lab+' and let it ring'; sub= p2(k) ? 'Strike low notes firmly. They can take a couple of seconds.' : ''; }
+  light.className='sv-light'+(cl?' '+cl:''); light.textContent = cl==='done' ? '✓' : '';
+  $('svMsg').textContent=msg; $('svSub').textContent=sub;
+}
+function p2(k){ return partial(k)>1; }
+
+function renderAll(){ renderNote(); renderReading(); renderKeyboard(); renderHistory(); renderSync(); renderSurvey(); }
 function syncInputs(){ $('a4').value=S.a4; $('stretch').value=S.stretch; $('tol').value=S.tol; $('adv').value=S.adv; }
 function route(){
-  var h=location.hash==='#history'?'history':'tune';
-  $('view-tune').hidden=h!=='tune'; $('view-history').hidden=h!=='history';
-  $('tab-tune').toggleAttribute('aria-current',false); $('tab-history').toggleAttribute('aria-current',false);
+  var h=location.hash==='#history'?'history':location.hash==='#survey'?'survey':'tune';
+  VIEW=h;
+  ['tune','survey','history'].forEach(function(v){ $('view-'+v).hidden=h!==v; $('tab-'+v).toggleAttribute('aria-current',false); });
   $('tab-'+h).setAttribute('aria-current','page');
-  if(h==='history') renderHistory(); else centerKey();
+  recent=[]; svResetKey(); retune();
+  if(h==='history') renderHistory(); else if(h==='survey'){ renderSurvey(); centerSvKey(); } else centerKey();
 }
 function newSession(){
   var now=new Date();
@@ -639,7 +831,21 @@ function saveReading(){
   var m=$('meter'), t=el('div','tick'+(v===0?' mid':'')); t.style.left=(v+50)+'%'; m.insertBefore(t,$('needle'));
   var l=el('span','ticklabel',(v>0?'+':v<0?'−':'')+Math.abs(v)); l.style.left=(v+50)+'%'; m.appendChild(l);
 });
-loadLocal(); pickActive(); buildKeyboard(); syncInputs(); renderAll(); route();
+loadLocal(); pickActive();
+buildKeyboard('kb','key-',function(k){ selectKey(k,false); });
+buildKeyboard('svKb','svkey-',function(k){ svGo(k); });
+syncInputs(); renderAll(); route();
+$('svStart').onclick=function(){ svBegin(false); };
+$('svResume').onclick=function(){ svBegin(true); };
+$('svListen').onclick=function(){ if(timer) stopMic(); else startMic(); };
+$('svPrev').onclick=function(){ svGo(SV.key-1); };
+$('svNext').onclick=function(){ svGo(SV.key+1); };
+$('svFinish').onclick=function(){ SV.on=false; if(SV.timer){clearTimeout(SV.timer);SV.timer=null} stopMic(); renderSurvey(); location.hash='#history'; };
+$('svTune').onclick=function(){
+  var s=svSession(); SV.on=false; if(SV.timer){clearTimeout(SV.timer);SV.timer=null}
+  if(s){ activeId=s.id; S.a4=s.a4; S.stretch=s.stretch; syncInputs(); }
+  renderSurvey(); location.hash='#tune'; selectKey(1); renderAll();
+};
 window.addEventListener('hashchange',route);
 $('prev').onclick=function(){selectKey(S.key-1)}; $('next').onclick=function(){selectKey(S.key+1)};
 $('listen').onclick=function(){ if(timer) stopMic(); else startMic(); };
@@ -654,7 +860,7 @@ $('a4').onchange=function(){ var v=parseFloat(this.value); S.a4=(v>=430&&v<=450)
 $('stretch').onchange=function(){ S.stretch=+this.value; selectKey(S.key,false); };
 $('tol').onchange=function(){ S.tol=+this.value; saveLocal(); renderAll(); };
 $('adv').onchange=function(){ S.adv=+this.value; saveLocal(); };
-document.addEventListener('keydown',function(e){ if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT') return; if(e.key==='ArrowLeft') selectKey(S.key-1); if(e.key==='ArrowRight') selectKey(S.key+1); });
+document.addEventListener('keydown',function(e){ if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT') return; var sv=VIEW==='survey'&&SV.on; if(e.key==='ArrowLeft') sv?svGo(SV.key-1):selectKey(S.key-1); if(e.key==='ArrowRight') sv?svGo(SV.key+1):selectKey(S.key+1); });
 initDb();
 </script>
 </body>
