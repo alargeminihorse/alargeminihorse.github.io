@@ -86,6 +86,9 @@ button{cursor:pointer}
 .endlabel{position:absolute;top:0;font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 .needle{position:absolute;top:12px;width:4px;height:36px;margin-left:-2px;border-radius:2px;background:var(--ink);left:50%;transition:left .12s linear,opacity .2s}
 .needle.idle{opacity:.18}
+/* strobe band: stripes drift left when flat, right when sharp, and stand still when in tune */
+.strobe{--sa:10%;color:var(--muted);background-image:repeating-linear-gradient(90deg,color-mix(in srgb,currentColor var(--sa),transparent) 0 10px,transparent 10px 24px)}
+.strobe.live{--sa:42%} .strobe.good{color:var(--good)} .strobe.warn{color:var(--warn)} .strobe.bad{color:var(--bad)}
 .needle.held{opacity:.5}
 .needle.good{background:var(--good)} .needle.warn{background:var(--warn)} .needle.bad{background:var(--bad)}
 @media (prefers-reduced-motion: reduce){.needle{transition:none}}
@@ -204,7 +207,7 @@ details[open] summary{margin-bottom:12px}
       <div class="meter g-meter" id="meter" aria-hidden="true">
         <span class="endlabel" style="left:0">Flat</span>
         <span class="endlabel" style="right:0">Sharp</span>
-        <div class="track"><div class="zone" id="zone"></div></div>
+        <div class="track strobe" id="strobe" title="Strobe: the stripes stop moving when the note is in tune"><div class="zone" id="zone"></div></div>
         <div class="needle idle" id="needle"></div>
       </div>
 
@@ -411,12 +414,87 @@ function analyzeClip(samples, sr, fTarget){
   var N = 16384, out=[], far=0;
   for (var st=(pk+3)*hop; st+N<=x.length && out.length<12; st+=N>>1){
     if (env[Math.floor(st/hop)] < peak*0.05) break;
-    var r = detectPitch(x, sr, fTarget, st, N);
+    var r = measurePitch(x.subarray(st, st+N), sr, fTarget);
     if (r && r.far) far += r.far; else if (r) out.push(r);
   }
   if (!out.length) return far ? {far: far>0?1:-1} : {error: x.length < (pk+3)*hop+N ? 'short' : 'unclear'};
   var c = median(out.map(function(r){return r.cents}));
   return {cents:c, hz:fTarget*Math.pow(2,c/1200), frames:out.length};
+}
+// ---- Phase tracking (how strobe tuners and pro piano apps measure) ----
+// Mix the signal down with a reference at frequency f0, average in blocks of whole cycles, and fit a
+// straight line to the phase over the whole window. The slope is the exact frequency offset.
+// Uses every cycle in the window (about 0.7 s), weighted by loudness, so beating moves it far less.
+function phaseRefine(x, sr, f0, start, len){
+  var cyc=Math.max(2, Math.round(f0*0.006));            // ~6 ms blocks, a whole number of cycles
+  var B=Math.max(16, Math.round(cyc*sr/f0)), nb=Math.floor(len/B);
+  if(nb<8) return null;
+  var w=2*Math.PI*f0/sr, re=[], im=[], amp=[], tc=[], mx=0;
+  var c=Math.cos(w), sn=Math.sin(w);
+  for(var b=0;b<nb;b++){
+    var i0=start+b*B, cr=Math.cos(w*i0), ci=-Math.sin(w*i0), sr_=0, si=0;
+    for(var i=0;i<B;i++){
+      var v=x[i0+i]; sr_+=v*cr; si+=v*ci;
+      var t=cr*c+ci*sn; ci=ci*c-cr*sn; cr=t;            // rotate the reference by one sample
+    }
+    re.push(sr_); im.push(si); var a=Math.sqrt(sr_*sr_+si*si); amp.push(a); if(a>mx) mx=a; tc.push((b+0.5)*B/sr);
+  }
+  if(mx<=0) return null;
+  // unwrap phase, then weighted least squares of phase vs time
+  var ph=[], prev=0, off=0, sw=0, st=0, sp=0, stt=0, stp=0, used=0;
+  for(b=0;b<nb;b++){
+    var pv=Math.atan2(im[b],re[b]);
+    if(b){ var d=pv-prev; if(d>Math.PI) off-=2*Math.PI; else if(d<-Math.PI) off+=2*Math.PI; }
+    prev=pv; ph.push(pv+off);
+  }
+  for(b=0;b<nb;b++){
+    var wt=amp[b]/mx; if(wt<0.15) continue; wt*=wt; used++;
+    sw+=wt; st+=wt*tc[b]; sp+=wt*ph[b]; stt+=wt*tc[b]*tc[b]; stp+=wt*tc[b]*ph[b];
+  }
+  if(used<6) return null;
+  var den=sw*stt-st*st; if(den<=0) return null;
+  var slope=(sw*stp-st*sp)/den;                          // radians per second
+  var inter=(sp-slope*st)/sw, res=0;
+  for(b=0;b<nb;b++){ var wt2=amp[b]/mx; if(wt2<0.15) continue; var e=ph[b]-(inter+slope*tc[b]); res+=wt2*wt2*e*e; }
+  return {hz: f0 + slope/(2*Math.PI), phase: ph[nb-1], spread: Math.sqrt(res/sw)};
+}
+// Coarse lock with the period detector on the newest part, then refine with the phase fit over everything.
+function measurePitch(x, sr, fTarget, from){
+  var N=x.length, cl=Math.min(N,16384);
+  from=Math.max(0, Math.min(N, from||0));
+  var r=detectPitch(x, sr, fTarget, N-cl, cl);
+  if(!r || r.far) return r;
+  if(N-from < sr*0.1) return null;                       // not enough settled sound yet
+  var f=phaseRefine(x, sr, r.hz, from, N-from);
+  if(!f || !isFinite(f.hz) || Math.abs(1200*Math.log2(f.hz/r.hz))>40) return r;
+  // second pass at the refined frequency keeps the phase nearly still, which makes the fit exact
+  var f2=phaseRefine(x, sr, f.hz, from, N-from) || f;
+  return {hz:f2.hz, cents:1200*Math.log2(f2.hz/fTarget), clarity:r.clarity, rms:r.rms, spread:f2.spread, phase:f2.phase, fine:true};
+}
+// Display smoothing. level() watches the loudness to spot each new strike; add() averages the readings
+// from that strike (outliers dropped), so the slow beating between a note's strings cancels out.
+var ATTACK_MS=250;   // the hammer makes the note go briefly sharp; ignore that part
+function makeSmoother(){
+  var hist=[], minRms=Infinity, onset=-1e9;
+  return {
+    level:function(rms, now){
+      minRms=Math.min(minRms, rms);
+      if(rms>0.0008 && rms>minRms*2.5){ hist=[]; onset=now; minRms=rms; }
+      return now-onset;                                   // ms since the latest strike
+    },
+    add:function(r, now){
+      if(now-onset<ATTACK_MS+100) return null;
+      if(r && !r.far && isFinite(r.cents)) hist.push({c:r.cents,t:now});
+      hist=hist.filter(function(q){return now-q.t<8000;});
+      if(hist.length<2) return null;
+      var m=median(hist.map(function(q){return q.c;}));
+      var keep=hist.filter(function(q){return Math.abs(q.c-m)<=4;}), s=0, v=0;
+      if(!keep.length) keep=[{c:m}];
+      keep.forEach(function(q){ s+=q.c; }); s/=keep.length;
+      keep.forEach(function(q){ v+=(q.c-s)*(q.c-s); });
+      return {c:s, sd:Math.sqrt(v/keep.length), n:keep.length};
+    }
+  };
 }
 /*DSP-END*/
 
@@ -433,8 +511,8 @@ function partial(k){ var f=440*Math.pow(2,(k-49)/12); return f<63.5?4 : f<127?2 
 // ---------- state ----------
 var S={key:49,a4:440,stretch:0,tol:2,adv:0};
 var sessions=[], activeId=null, db=null, syncState='local';
-var reading=null;      // {cents,hz,held}
-var recent=[];
+var reading=null;      // {cents,hz,held,unsteady}
+var recent=[], tuneSm=makeSmoother();
 var VIEW='tune';
 // Survey: walk the keys, wait for a fresh strike, save a steady reading, move on.
 var SV={on:false,key:1,state:'wait',recent:[],armed:false,minRms:Infinity,lock:0,last:null,timer:null};
@@ -510,7 +588,7 @@ async function startMic(){
     await ctx.resume();
     var src=ctx.createMediaStreamSource(stream), bp1=ctx.createBiquadFilter(), bp2=ctx.createBiquadFilter(), an=ctx.createAnalyser(), lv=ctx.createAnalyser();
     bp1.type=bp2.type='bandpass'; bp1.Q.value=bp2.Q.value=6;
-    an.fftSize=16384; lv.fftSize=1024;
+    an.fftSize=32768; lv.fftSize=1024;
     src.connect(bp1); bp1.connect(bp2); bp2.connect(an); src.connect(lv);
     nodes={src:src,bp1:bp1,bp2:bp2,an:an,lv:lv}; retune();
     buf=new Float32Array(an.fftSize); lvlbuf=new Float32Array(lv.fftSize);
@@ -540,19 +618,17 @@ function tick(){
   var lw=Math.max(0,Math.min(100,(dbv+70)*1.6))+'%';
   $('level').style.width=lw; $('svLevel').style.width=lw;
   nodes.an.getFloatTimeDomainData(buf);
-  var r=detectPitch(buf,ctx.sampleRate,measureHz());
-  var now=Date.now();
-  if(VIEW==='survey'){
-    var be=0; for(var j=buf.length-4096;j<buf.length;j++) be+=buf[j]*buf[j];
-    surveyFeed(r, Math.sqrt(be/4096), now); return;
-  }
-  if(r && r.far){ recent=[]; reading=null; showFar(r.far); return; }
-  if(r){ recent.push({c:r.cents,t:now}); }
-  recent=recent.filter(function(x){return now-x.t<1500}).slice(-9);
-  if(recent.length>=2){
-    var c=median(recent.map(function(x){return x.c}));
-    reading={cents:c,hz:targetHz(S.key)*Math.pow(2,c/1200),held:false};
-  } else if(reading){ reading.held=true; }
+  var now=Date.now(), sr=ctx.sampleRate, N=buf.length;
+  var be=0; for(var j=N-4096;j<N;j++) be+=buf[j]*buf[j]; be=Math.sqrt(be/4096);
+  // only measure the part of the window after the latest strike has settled
+  var fromMs = VIEW==='survey' ? (SV.armed ? now-SV.armedAt : 1e9) : tuneSm.level(be, now);
+  var from = fromMs<1e8 ? Math.max(0, N-Math.round((fromMs-ATTACK_MS)/1000*sr)) : 0;
+  var r=measurePitch(buf, sr, measureHz(), from);
+  if(VIEW==='survey'){ surveyFeed(r, be, now); return; }
+  if(r && r.far){ reading=null; showFar(r.far); return; }
+  var v=tuneSm.add(r, now);
+  if(v){ reading={cents:v.c,hz:targetHz(S.key)*Math.pow(2,v.c/1200),held:!r,unsteady:v.n>=6&&v.sd>0.9}; }
+  else if(reading){ reading.held=true; }
   renderReading();
 }
 async function analyzeFile(file){
@@ -591,6 +667,7 @@ function playTone(){
 function cls(c){ var a=Math.abs(c); return a<=S.tol?'good':a<=10?'warn':'bad'; }
 function fmtC(c){ return (c>=0?'+':'−')+Math.abs(c).toFixed(1)+' ¢'; }
 function showFar(dir){
+  $('strobe').className='track strobe bad live';
   $('cents').textContent = dir<0 ? '< −150 ¢' : '> +150 ¢';
   $('pill').textContent='Far off'; $('pill').className='pill bad';
   $('needle').className='needle bad'; $('needle').style.left = dir<0?'0%':'100%';
@@ -599,13 +676,15 @@ function showFar(dir){
 }
 function renderReading(){
   var n=$('needle');
-  if(!reading){ $('cents').textContent='– –'; $('pill').textContent='No reading yet'; $('pill').className='pill'; n.className='needle idle'; n.style.left='50%'; $('advice').textContent='Play the key once and let it ring.'; $('save').disabled=true; return; }
+  if(!reading){ $('strobe').className='track strobe'; $('cents').textContent='– –'; $('pill').textContent='No reading yet'; $('pill').className='pill'; n.className='needle idle'; n.style.left='50%'; $('advice').textContent='Play the key once and let it ring.'; $('save').disabled=true; return; }
   var c=reading.cents, k=cls(c);
   $('cents').textContent=fmtC(c);
   n.className='needle '+k+(reading.held?' held':''); n.style.left=(Math.max(-50,Math.min(50,c))+50)+'%';
   $('pill').className='pill '+k;
   $('pill').textContent = k==='good' ? 'In tune' : (c<0?'Flat':'Sharp');
-  $('advice').textContent = (k==='good' ? 'Within '+S.tol+' cent'+(S.tol>1?'s':'')+' of target.' : c<0 ? 'Flat. Tighten the string to raise the pitch.' : 'Sharp. Loosen the string to lower the pitch.') + ' Measured '+reading.hz.toFixed(2)+' Hz.';
+  var dir = k==='good' ? 'Within '+S.tol+' cent'+(S.tol>1?'s':'')+' of target.' : c<0 ? 'Flat. Tighten the string to raise the pitch.' : 'Sharp. Loosen the string to lower the pitch.';
+  $('advice').textContent = dir + (reading.unsteady ? ' Strings are beating, so this is the average. Mute the others for a steadier reading.' : ' Measured '+reading.hz.toFixed(2)+' Hz.');
+  var sb=$('strobe'); sb.className='track strobe '+k+(timer&&!reading.held?' live':'');
   $('save').disabled=false;
 }
 function renderNote(){
@@ -647,7 +726,7 @@ function centerKey(){
   w.scrollLeft=b.offsetLeft-(w.clientWidth-b.offsetWidth)/2;
 }
 function selectKey(k,scroll){
-  S.key=Math.max(1,Math.min(88,k)); reading=null; recent=[]; retune();
+  S.key=Math.max(1,Math.min(88,k)); reading=null; recent=[]; tuneSm=makeSmoother(); retune();
   renderNote(); renderReading(); renderKeyboard(); if(scroll!==false) centerKey(); saveLocal();
 }
 // Numbers for one History entry. b = first reading of a key (the survey, or where tuning started), l = latest.
@@ -828,7 +907,7 @@ function surveyFeed(r, rms, now){
   // Wait for a new strike, so the key before (still ringing) is never saved as this one.
   if(!SV.armed){
     SV.minRms=Math.min(SV.minRms,rms);
-    if(rms>0.0008 && rms>SV.minRms*2.5) SV.armed=true; else return;
+    if(rms>0.0008 && rms>SV.minRms*2.5){ SV.armed=true; SV.armedAt=now; return; } else return;
   }
   if(r && r.far){ SV.recent=[]; SV.state='far'; SV.farDir=r.far; renderSurveyStatus(); return; }
   if(r) SV.recent.push({c:r.cents,t:now});
@@ -946,6 +1025,16 @@ $('svTune').onclick=function(){
   renderSurvey(); location.hash='#tune'; selectKey(1); renderAll();
 };
 window.addEventListener('hashchange',route);
+// strobe animation: speed follows the reading (1 cent = 6 px/s), so a nearly in-tune note barely creeps
+var strobePos=0, strobeT=0;
+function strobeFrame(t){
+  var dt=strobeT? Math.min(0.1,(t-strobeT)/1000) : 0; strobeT=t;
+  var c = (timer && reading && !reading.held && VIEW==='tune') ? reading.cents : 0;
+  if(timer && VIEW==='tune' && !reading && $('cents').textContent.indexOf('150')>=0) c = $('cents').textContent.indexOf('<')>=0 ? -50 : 50;
+  if(c){ strobePos += Math.max(-72,Math.min(72,c*6))*dt; $('strobe').style.backgroundPosition=strobePos.toFixed(1)+'px 0'; }
+  requestAnimationFrame(strobeFrame);
+}
+requestAnimationFrame(strobeFrame);
 var resizeT=null;
 function onResize(){ clearTimeout(resizeT); resizeT=setTimeout(function(){ if(VIEW==='tune') centerKey(); if(VIEW==='survey') centerSvKey(); },150); }
 window.addEventListener('resize',onResize); window.addEventListener('orientationchange',onResize);
